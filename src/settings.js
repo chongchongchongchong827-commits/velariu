@@ -19,14 +19,14 @@ const groupKey = (group) => 'U-Actor:0.1-B:group:' + group;
 export function readGroup(storage, group) {
     try {
         const value = JSON.parse(storage?.getItem(groupKey(group)) || 'null');
-        if (value?.group === group) return connection(value);
+        if (value?.group === group) return connection(value, { allowUnknown: true });
     } catch {
         /* 损坏的配置按空白组处理，不从主连接猜测。 */
     }
     return { group, base: '', model: '', maxTokens: 1000, timeoutSec: 180, context: '', merge: false };
 }
 export function saveGroup(storage, settings) {
-    const group = connection(settings);
+    const group = connection(settings, { allowUnknown: true });
     if (!storage?.setItem) throw new Error('当前宿主无账号存储。');
     storage.setItem(groupKey(group.group), JSON.stringify(group));
     storage.setItem('U-Actor:active-group', String(group.group));

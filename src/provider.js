@@ -1,3 +1,5 @@
+import { validId, invalidReason, collectCatalog } from './catalog.js';
+export { validId };
 import { Fault, describe, sensitive } from './errors.js';
 
 // 只接受不带认证参数的 API 根路径。密钥由 ST 服务端按 URL.host 查找。
@@ -36,31 +38,34 @@ export function endpoint(value) {
     return url.href.replace(/\/$/, '');
 }
 
-export function validId(value) {
-    return (
-        typeof value === 'string' &&
-        /^[a-z\d][a-z\d._:/+-]{0,159}$/i.test(value) &&
-        !sensitive(value) &&
-        !value.includes('://')
-    );
+function configError(field, message) {
+    return Object.assign(new Fault('config', message), { field });
 }
-
-function integer(value, min, max, label) {
+function integer(value, min, max, label, field) {
     if (!Number.isSafeInteger(value) || value < min || value > max)
-        throw new Fault('config', label + '须为 ' + min + ' 至 ' + max + ' 的整数。');
+        throw configError(field, label + '须为 ' + min + ' 至 ' + max + ' 的整数。');
     return value;
 }
-export function connection(settings) {
-    const base = endpoint(settings.base);
-    if (!validId(settings.model)) throw new Fault('config', '请手填有效的模型名称或从列表选择。');
+export function connection(settings, { allowUnknown = false } = {}) {
+    let base;
+    try {
+        base = endpoint(settings.base);
+    } catch (err) {
+        err.field = 'base';
+        throw err;
+    }
+    const reason = invalidReason(settings.model);
+    if (reason) throw configError('model', '请选择或填写有效模型名称（' + reason + '）。');
+    const unknown = settings.context === '' || settings.context == null;
+    if (unknown && !allowUnknown) throw configError('context', '请填写该模型支持的上下文长度。');
     if (typeof settings.merge !== 'boolean') throw new Fault('config', '请选择系统消息处理方式。');
     return Object.freeze({
         group: integer(settings.group, 1, 3, '连接组'),
         base,
         model: settings.model,
-        maxTokens: integer(settings.maxTokens, 1, 1000000, '最大回复长度'),
-        context: integer(settings.context, 1, 10000000, '模型窗口未知，请按服务商说明填写。上下文长度'),
-        timeoutSec: integer(settings.timeoutSec, 1, 300, '生成超时秒数'),
+        maxTokens: integer(settings.maxTokens, 1, 1000000, '最大回复长度', 'maxTokens'),
+        context: unknown ? '' : integer(settings.context, 1, 10000000, '上下文长度', 'context'),
+        timeoutSec: integer(settings.timeoutSec, 1, 300, '生成超时秒数', 'timeoutSec'),
         merge: settings.merge,
     });
 }
@@ -105,12 +110,12 @@ function abortable(work, signal) {
     });
 }
 
-async function exchange(api, base, signal, body) {
+async function exchange(api, base, signal, body, query = '') {
     signal.throwIfAborted();
     service(api, base);
     const request =
         body === undefined
-            ? { url: base + '/models', method: 'GET', signal }
+            ? { url: base + '/models' + (query ? '?' + query : ''), method: 'GET', signal }
             : { url: base + '/chat/completions', method: 'POST', body, signal };
     try {
         return await abortable(async () => {
@@ -137,10 +142,12 @@ async function exchange(api, base, signal, body) {
         throw new Fault('network', '宿主未取得有效响应。请检查网络、地址和酒馆出站限制。未重试。');
     }
 }
+export async function modelCatalog(api, value, signal) {
+    const base = endpoint(value);
+    return collectCatalog((query) => exchange(api, base, signal, undefined, query), signal);
+}
 export async function models(api, value, signal) {
-    const result = await exchange(api, endpoint(value), signal);
-    if (!Array.isArray(result?.data)) throw new Fault('protocol', '模型列表格式未知，请手填模型名称。');
-    return [...new Set(result.data.map((x) => x?.id).filter(validId))];
+    return (await modelCatalog(api, value, signal)).ids;
 }
 export async function complete(api, snapshot, signal) {
     const { target, messages, body } = snapshot;

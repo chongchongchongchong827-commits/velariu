@@ -1,7 +1,7 @@
 const title = 'Sweeping the Oscars and kicking the Emmys for Best Actor';
 const repo = /^https:\/\/github\.com\/chongchongchongchong827-commits\/velariu(?:\.git)?\/?$/i;
 const hash = /^[a-f\d]{40}$/i;
-export const version = '0.1.0-b.1';
+export const version = '0.1.0-b.2';
 class UpdateError extends Error {}
 function requireState(ok, reason) {
     if (!ok) throw new UpdateError(reason);

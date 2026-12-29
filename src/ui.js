@@ -4,7 +4,8 @@ import { Fault, redact, sensitive } from './errors.js';
 import { lastGroup, readSettings, saveSettings, readGroup, saveGroup } from './settings.js';
 import { updater } from './updater.js';
 import { storeKey } from './key.js';
-import { connection, endpoint, models } from './provider.js';
+import { matches, summary, validId } from './catalog.js';
+import { connection, endpoint, modelCatalog } from './provider.js';
 import { Session } from './session.js';
 
 const json = (x) => JSON.stringify(x, null, 2);
@@ -39,12 +40,17 @@ export function createPanel(options) {
           <p data-id="hostName"></p>
           <button data-id="refresh">连接并获取模型列表</button>
           <p data-id="connectionNote" aria-live="polite"></p>
+          <label data-id="searchBox" hidden>搜索模型<input type="text" data-id="search" placeholder="输入关键词，清空显示全部" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
           <label>模型名称<select data-id="list"><option value="">请先连接 API</option></select></label>
           <details data-id="manual"><summary>手动输入模型名称</summary>
             <input aria-label="模型名称" type="text" data-id="model" placeholder="模型 ID" autocomplete="off" autocapitalize="off" spellcheck="false">
           </details>
           <label>最大回复长度（Tokens）<input type="number" inputmode="numeric" min="1" data-id="maxTokens"></label>
-          <label>上下文长度（Tokens）<input type="number" inputmode="numeric" min="1" placeholder="按模型说明填写" data-id="context"></label>
+          <label>上下文长度（Tokens）
+            <select data-id="size"><option value="">选择常用长度</option></select>
+          </label>
+          <input type="number" aria-label="上下文长度（Tokens）" inputmode="numeric" min="1" placeholder="可先留空保存" data-id="context">
+          <p data-id="hint"></p>
           <details data-id="advanced"><summary>高级设置</summary>
             <label>超时（秒）<input type="number" inputmode="numeric" min="1" max="300" data-id="timeoutSec"></label>
             <label><input type="checkbox" data-id="merge"> 合并相邻无名系统消息</label>
@@ -140,7 +146,65 @@ export function createPanel(options) {
         el('key').value = '';
         hideKey();
     }
+    let catalog;
+    const sizes = [8, 16, 32, 64, 128, 200, 256, 512, 1024];
+    for (const k of sizes)
+        el('size').add(new Option((k === 1024 ? '1M' : k + 'K') + ' · ' + k * 1024, String(k * 1024)));
+    el('size').add(new Option('自定义', 'custom'));
+    function showWindow(hint = '') {
+        el('context').value = settings.context;
+        el('size').value =
+            settings.context === ''
+                ? ''
+                : sizes.includes(settings.context / 1024)
+                  ? String(settings.context)
+                  : 'custom';
+        el('hint').textContent =
+            hint || (settings.context === '' ? '可先保存，试算前请按模型说明选择或填写。' : '');
+    }
+    function selectWindow() {
+        const n = catalog?.windows.get(settings.model);
+        settings.context = n ?? '';
+        showWindow(n ? '已按供应商数据填写，可手动修改。' : '');
+    }
+    function filterList() {
+        if (!catalog) return;
+        const term = el('search').value;
+        const ids = catalog.ids.filter((id) => matches(id, term));
+        const label = term
+            ? '匹配 ' + ids.length + ' 个，请选择'
+            : ids.length
+              ? '请选择模型'
+              : '请手动输入模型名称';
+        el('list').replaceChildren(new Option(label, ''), ...ids.map((id) => new Option(id, id)));
+        if (ids.includes(settings.model)) el('list').value = settings.model;
+        el('list').disabled = !ids.length;
+        el('connectionNote').textContent = summary(catalog) + (term ? ' · 匹配 ' + ids.length : '');
+    }
+    el('search').oninput = filterList;
+    function clearErrors() {
+        for (const item of dialog.querySelectorAll('.ua-error')) item.remove();
+        for (const item of dialog.querySelectorAll('[aria-invalid]')) item.removeAttribute('aria-invalid');
+    }
+    function fieldError(err) {
+        const key = err.field;
+        if (!key) return;
+        el('live').open = true;
+        if (key === 'timeoutSec') el('advanced').open = true;
+        if (key === 'model') el('manual').open = true;
+        const input = el(key);
+        input.setAttribute('aria-invalid', 'true');
+        const error = document.createElement('p');
+        error.className = 'ua-error';
+        error.setAttribute('role', 'alert');
+        error.textContent = err.message;
+        input.after(error);
+        input.scrollIntoView({ block: 'center' });
+    }
     function resetList() {
+        catalog = null;
+        el('search').value = '';
+        el('searchBox').hidden = true;
         el('list').replaceChildren(new Option('请先连接 API', ''));
         el('list').disabled = true;
         el('connectionNote').textContent = '';
@@ -162,13 +226,15 @@ export function createPanel(options) {
                 : !known
                   ? '待设置 API Key'
                   : settings.model
-                    ? '已保存'
+                    ? settings.context === ''
+                        ? '已保存 · 待填上下文'
+                        : '已保存'
                     : '待配置';
         el('summary').textContent =
             'API 配置 · 第 ' +
             settings.group +
             ' 组 · ' +
-            (settings.model && !sensitive(settings.model) ? settings.model : '待选模型') +
+            (validId(settings.model) ? settings.model : '待选模型') +
             ' · ' +
             state;
     }
@@ -263,6 +329,8 @@ export function createPanel(options) {
             'directive',
             'refresh',
             'list',
+            'size',
+            'search',
             'history',
             'confirm',
             ...groupFields,
@@ -304,6 +372,8 @@ export function createPanel(options) {
             else el(key).value = settings[key];
         }
         resetList();
+        clearErrors();
+        showWindow();
         el('manual').open = !!settings.model;
         el('advanced').open = false;
     }
@@ -312,7 +382,9 @@ export function createPanel(options) {
             config();
             return false;
         }
+        clearErrors();
         const key = e.target.dataset.id;
+        const oldModel = settings.model;
         el('saved').textContent = '';
         if (['group', 'mode', 'base'].includes(key)) wipe();
         if (groupFields.includes(key)) dirty = true;
@@ -335,13 +407,18 @@ export function createPanel(options) {
                 field.type === 'checkbox'
                     ? field.checked
                     : field.type === 'number'
-                      ? Number(field.value)
+                      ? field.value === '' && !field.validity.badInput
+                          ? ''
+                          : field.valueAsNumber
                       : field.value;
+            if (key === 'context') showWindow();
+            if (key === 'model' && oldModel !== settings.model) selectWindow();
             if (key === 'base' || key === 'mode') {
                 resetList();
                 if (key === 'base') {
                     settings.model = '';
                     el('model').value = '';
+                    selectWindow();
                 }
             }
         }
@@ -350,11 +427,23 @@ export function createPanel(options) {
     }
     for (const key of ['mode', 'group', 'actor', 'lang', 'merge']) el(key).onchange = change;
     for (const key of ['directive', ...groupFields.filter((k) => k !== 'merge')]) el(key).oninput = change;
+    el('size').onchange = () => {
+        const value = el('size').value;
+        el('context').value = value === 'custom' ? '' : value;
+        if (change({ target: el('context') }) === false) return;
+        if (value === 'custom') {
+            el('size').value = value;
+            el('context').focus();
+        }
+    };
     el('model').onchange = () => {
         if (settings.model) session.show(new Fault('recast'));
     };
     el('list').onchange = () => {
-        if (!el('list').value) return;
+        if (!el('list').value) {
+            if (settings.model) el('list').value = settings.model;
+            return;
+        }
         el('model').value = el('list').value;
         if (change({ target: el('model') }) === false) return;
         el('manual').open = false;
@@ -390,7 +479,8 @@ export function createPanel(options) {
         const note = el(save ? 'saved' : 'connectionNote');
         let timer;
         try {
-            if (save) connection(settings);
+            clearErrors();
+            if (save) connection(settings, { allowUnknown: true });
             if (!save) resetList();
             el('confirm').checked = false;
             hideKey();
@@ -411,22 +501,26 @@ export function createPanel(options) {
             if (save) {
                 saveGroup(get().accountStorage, settings);
                 dirty = false;
-                note.textContent = '已保存，可收起配置。';
+                note.textContent =
+                    settings.context === '' ? '已保存，试算前请填写上下文长度。' : '已保存，可收起配置。';
                 session.show('已保存第 ' + settings.group + ' 组配置。');
                 return;
             }
             note.textContent = '正在获取模型列表…';
             update();
             timer = setTimeout(() => controller.abort(new Fault('timeout', '查询超时，可手填。')), 15000);
-            const ids = await models(api, settings.base, controller.signal);
+            const result = await modelCatalog(api, settings.base, controller.signal);
             controller.signal.throwIfAborted();
-            el('list').replaceChildren(
-                new Option(ids.length ? '请选择模型' : '请手动输入模型名称', ''),
-                ...ids.map((id) => new Option(id, id)),
-            );
-            if (ids.includes(settings.model)) el('list').value = settings.model;
-            el('manual').open = !ids.length || (!!settings.model && !ids.includes(settings.model));
-            note.textContent = '已连接，找到 ' + ids.length + ' 个模型。';
+            catalog = result;
+            el('searchBox').hidden = !catalog.ids.length;
+            filterList();
+            if (settings.context === '' && catalog.windows.has(settings.model)) {
+                session.invalidate('changed', true);
+                selectWindow();
+                dirty = true;
+            }
+            el('manual').open =
+                !catalog.ids.length || (!!settings.model && !catalog.ids.includes(settings.model));
             session.show(note.textContent);
         } catch (err) {
             const safe = err instanceof Fault ? err : new Fault('config', '无法保存，请检查酒馆设置。');
@@ -434,6 +528,7 @@ export function createPanel(options) {
                 el('manual').open = true;
             }
             note.textContent = redact(safe.message || '连接失败，可手填模型。');
+            fieldError(safe);
             session.show(safe);
         } finally {
             clearTimeout(timer);
@@ -464,6 +559,16 @@ export function createPanel(options) {
     el('allow').onchange = () => update();
     el('trial').onclick = () => {
         if (!el('allow').checked || !discard()) return;
+        clearErrors();
+        if (live()) {
+            try {
+                connection(settings);
+            } catch (err) {
+                fieldError(err);
+                session.show(err);
+                return;
+            }
+        }
         el('allow').checked = false;
         void session.run('trial');
     };

@@ -7,11 +7,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # 浏览器路由只放行本轮创建的确切地址。
 allowed = set()
+mixed = [f'{prefix} {i:03d}' for i in range(159) for prefix in [
+    ['plain-v1','【中文】星河','[test] Mini (fast)','（日本語）雨','🎬 组/A+B','<b>纯文本</b>','👩‍🚀/a:b@c'][i%7]]]
+mixed.append(' 【特别组】[JP] 月の船 (MiXeD) 👩‍🚀 +/V2  ')
+rows = [{'id':item} for item in mixed]
+rows[-1]['context_length']=65536
+rows += [{'id':mixed[0]}, {'id':None}, {'id':'  '}, {'id':'a\nb'}, {'id':'x'*513}, {'id':'Bearer fixture'}]
+
 
 
 @contextmanager
 def provider(index):
-    model = f'studio-{index}'
+    model = mixed[-1] if index==1 else '【手填】夜空 [Test] (試作) 🌙'
     dummy = secrets.token_hex(12)
     requests = []
 
@@ -39,7 +46,10 @@ def provider(index):
             if self.receive(None):
                 if index == 2:
                     return self.respond({'error': {'message': 'no listing'}}, 403)
-                self.respond({'data': [{'id': model}]})
+                if self.path.endswith('?cursor=page2'):
+                    self.respond({'data':rows[80:],'total':len(rows)})
+                else:
+                    self.respond({'data':rows[:80],'next_cursor':'page2','total':len(rows)})
 
         def do_POST(self):
             data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
@@ -49,7 +59,7 @@ def provider(index):
 
     with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as httpd:
         url = f'http://127.0.0.1:{httpd.server_port}/test{index}/v1'
-        routes = {url + '/chat/completions', url + '/models'}
+        routes = {url + '/chat/completions', url + '/models', url + '/models?cursor=page2'}
         allowed.update(routes)
         worker = threading.Thread(target=httpd.serve_forever, daemon=True)
         worker.start()
@@ -99,16 +109,46 @@ def verify_live(page, ui, action, trial, main_requests):
             page.set_viewport_size({'width':375,'height':667})
             ui('refresh').tap()
             page.wait_for_function("!document.querySelector('#uactor-panel [data-id=refresh]').disabled")
-            assert requests == [(f'/test{i}/v1/models', True, None)]
+            expected_gets = [(f'/test{i}/v1/models', True, None)]
+            if i==1: expected_gets.append(('/test1/v1/models?cursor=page2',True,None))
+            assert requests==expected_gets
             assert not ui('key').input_value()
             assert '已保存' in ui('key').get_attribute('placeholder')
             if i == 1:
+                assert ui('list').evaluate('e=>Array.from(e.options).slice(1).map(o=>o.value)') == mixed
+                assert not ui('list').locator('b').count()
+                note=ui('connectionNote').text_content()
+                for label in ['原始 166','重复 1','无效 5','可选 160','控制字符','疑似凭据']:
+                    assert label in note,note
+                assert 'fixture' not in note
+                ui('search').fill('mixed')
+                assert ui('list').locator('option').count()==2
                 ui('list').select_option(model)
+                assert ui('context').input_value()=='65536'
+                ui('search').fill('')
+                ui('list').select_option(mixed[1])
+                assert ui('context').input_value()==''
+                ui('size').select_option('131072')
+                assert ui('context').input_value()=='131072'
+                ui('list').select_option(model)
+                assert ui('context').input_value()=='65536'
+                print('两页模型列表、逐项原值、搜索、元数据、快捷选项与换模型通过',note)
                 assert ui('list').input_value()==model
             else:
                 assert '403' in ui('detail').text_content()
                 ui('model').fill(model)
                 assert ui("model").input_value() == model
+                ui('save').tap()
+                assert '已保存' in ui('saved').text_content()
+                ui('close').tap()
+                action.tap()
+                ui('mode').select_option('live')
+                assert ui('model').input_value()==model and ui('context').input_value()==''
+                ui('allow').check()
+                ui('trial').tap()
+                assert '请填写该模型支持的上下文长度' in page.locator('#uactor-panel .ua-error').text_content()
+                assert ui('generate').is_disabled() and requests==expected_gets
+                print('未知窗口保存重开、就地提示和发送阻断通过')
                 page.evaluate("()=>{lab.c.chat[2].mes='另一个虚构场景 RAW0 RAW3 纸船'}")
             ui('context').fill('32000')
             ui('maxTokens').fill(str(780+i))
@@ -130,7 +170,7 @@ def verify_live(page, ui, action, trial, main_requests):
             print('触摸输入、保存、重开及配置回读通过',i)
             ui('directive').fill(f'舞台指令{i}')
             trial()
-            assert len(requests) == 1 and ui('generate').is_disabled()
+            assert requests == expected_gets and ui('generate').is_disabled()
             assert model in ui('target').text_content() and url in ui('target').text_content()
             if i == 1:
                 ui('confirm').check()
@@ -159,8 +199,8 @@ def verify_live(page, ui, action, trial, main_requests):
             ui('confirm').check()
             ui('generate').click()
             page.wait_for_function("document.querySelector('#uactor-panel [data-id=stop]').disabled")
-            assert len(requests) == 2
-            assert requests[1] == (f'/test{i}/v1/chat/completions', True,
+            assert len(requests) == len(expected_gets)+1
+            assert requests[-1] == (f'/test{i}/v1/chat/completions', True,
                                    dict(model=model, messages=final, max_tokens=780+i, stream=False))
             assert ui('draft').input_value() == f'第{i}组的虚构回复。'
             assert ui('partial').is_visible() == (i == 2)
@@ -185,10 +225,10 @@ def verify_live(page, ui, action, trial, main_requests):
         assert ui('mode').input_value() == 'mock' and not ui('directive').input_value()
         ui('mode').select_option('live')
         ui('group').select_option('1')
-        assert ui('model').input_value() == 'studio-1'
+        assert ui('model').input_value() == mixed[-1]
         ui('group').select_option('2')
-        assert ui('model').input_value() == 'studio-2'
-        assert all(len(item[-1]) == 2 for item in providers)
+        assert ui('model').input_value() == providers[1][2]
+        assert [len(item[-1]) for item in providers]==[3,2]
         ui('key').fill('discard-me')
         ui('group').select_option('3')
         assert not ui('key').input_value()

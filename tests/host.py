@@ -62,7 +62,7 @@ def verify(base):
             return page.locator('#uactor-panel [data-id="'+key+'"]')
         action=page.locator('[data-action-id="U-Actor:open"]')
         action.click(timeout=5000)
-        assert ui('version').text_content()=='v0.1.0-b.1'
+        assert ui('version').text_content()=='v0.1.0-b.2'
         ui('check').tap()
         page.wait_for_function("!document.querySelector('#uactor-panel [data-id=check]').disabled")
         assert 'Git' in ui('updateDetail').text_content(),ui('updateDetail').text_content()

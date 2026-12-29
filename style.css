@@ -187,3 +187,19 @@
 #uactor-panel header button {
     padding-inline: 0.45rem;
 }
+#uactor-panel [data-id='size'] {
+    width: 100%;
+    margin-top: 0.3rem;
+}
+#uactor-panel .ua-error {
+    color: #ff9887;
+    font-weight: 600;
+}
+#uactor-panel [aria-invalid='true'] {
+    outline: 1px solid #ff9887;
+}
+#uactor-panel [data-id='target'],
+#uactor-panel [data-id='summary'] {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
