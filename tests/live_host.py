@@ -75,43 +75,59 @@ def verify_live(page, ui, action, trial, main_requests):
         for i, (url, dummy, model, requests) in enumerate(providers, 1):
             ui('group').select_option(str(i))
             ui('base').fill(url)
-            assert ui('keys').locator('.manage-api-keys').count() == 1
-            ui('context').fill('32000')
-            ui('maxTokens').fill(str(780+i))
-            ui('timeoutSec').fill('120')
-            if i == 1:
-                ui('keys').locator('.manage-api-keys').click()
-                manager = page.locator('dialog[open]:has(.secretKeyManager)')
-                manager.locator('[data-action="add-secret"]').wait_for(state='visible', timeout=6000)
-                manager.locator('.popup-button-ok').first.click(timeout=4000)
-                manager.wait_for(state="detached",timeout=5000)
-                ui('model').fill(model)
-                assert ui("model").input_value() == model
-                trial()
-                assert ui('generate').is_disabled() and not requests
-                assert '凭据' in ui('detail').text_content()
-                assert len(main_requests) == before
-                print('缺凭据已阻断，没有回落到主连接')
-            # 只在临时宿主内创建一次性、本地随机测试标识，从不读出宿主凭据。
-            assert page.evaluate("""async ([url, value])=>{
-                const api=lab.get().providerRequests;
-                const {writeSecret}=await import('/scripts/secrets.js');
-                return !!await writeSecret(api.getKeyName(url),value,'隔离测试');
-            }""", [url, dummy])
-            assert '已有凭据' in ui('hostName').text_content()
-            ui('refresh').click()
+            page.set_viewport_size({'width':375,'height':667})
+            assert ui('list').is_visible() and ui('list').is_disabled()
+            assert not ui('advanced').evaluate('x=>x.open')
+            if i==1:
+                ui('refresh').tap()
+                assert not requests and len(main_requests)==before
+                assert 'API Key' in ui('detail').text_content()
+                print('缺 Key 已阻断，无回落')
+            ui('key').tap()
+            assert ui('key').evaluate('e=>e===document.activeElement && e.type==="password"')
+            page.keyboard.insert_text(dummy)
+            assert ui('key').input_value()==dummy
+            ui('reveal').tap()
+            assert ui('key').get_attribute('type')=='text'
+            ui('reveal').tap()
+            assert ui('key').get_attribute('type')=='password'
+            assert not ui('context').input_value() and not ui('model').input_value()
+            page.set_viewport_size({'width':375,'height':380})
+            ui('key').tap()
+            assert ui('key').evaluate('e=>{const r=e.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight}')
+            assert page.locator('dialog[open]').count()==1
+            page.set_viewport_size({'width':375,'height':667})
+            ui('refresh').tap()
             page.wait_for_function("!document.querySelector('#uactor-panel [data-id=refresh]').disabled")
             assert requests == [(f'/test{i}/v1/models', True, None)]
+            assert not ui('key').input_value()
+            assert '已保存' in ui('key').get_attribute('placeholder')
             if i == 1:
                 ui('list').select_option(model)
-                ui('merge').check()
+                assert ui('list').input_value()==model
             else:
                 assert '403' in ui('detail').text_content()
                 ui('model').fill(model)
                 assert ui("model").input_value() == model
                 page.evaluate("()=>{lab.c.chat[2].mes='另一个虚构场景 RAW0 RAW3 纸船'}")
-            ui('save').click()
+            ui('context').fill('32000')
+            ui('maxTokens').fill(str(780+i))
+            ui('advanced').locator('summary').tap()
+            ui('timeoutSec').fill('120')
+            if i==1: ui('merge').check()
+            ui('save').tap()
             assert '已保存' in ui('notice').text_content()
+            ui('summary').tap()
+            assert model in ui('summary').text_content() and '已保存' in ui('summary').text_content()
+            ui('close').tap()
+            action.tap()
+            ui('mode').select_option('live')
+            assert ui('group').input_value()==str(i)
+            assert ui('model').input_value()==model and ui('context').input_value()=='32000'
+            assert ui('maxTokens').input_value()==str(780+i) and ui('timeoutSec').input_value()=='120'
+            assert not ui('key').input_value() and '已保存' in ui('key').get_attribute('placeholder')
+            assert not page.evaluate('v=>JSON.stringify(localStorage).includes(v)',dummy)
+            print('触摸输入、保存、重开及配置回读通过',i)
             ui('directive').fill(f'舞台指令{i}')
             trial()
             assert len(requests) == 1 and ui('generate').is_disabled()
@@ -168,9 +184,15 @@ def verify_live(page, ui, action, trial, main_requests):
         action.click()
         assert ui('mode').input_value() == 'mock' and not ui('directive').input_value()
         ui('mode').select_option('live')
+        ui('group').select_option('1')
         assert ui('model').input_value() == 'studio-1'
         ui('group').select_option('2')
         assert ui('model').input_value() == 'studio-2'
         assert all(len(item[-1]) == 2 for item in providers)
+        ui('key').fill('discard-me')
+        ui('group').select_option('3')
+        assert not ui('key').input_value()
+        ui('key').fill('discard-me')
         ui('close').click()
+        assert not ui('key').input_value()
         print('回填保护、仅手动采用、组配置回读和重新打开默认模拟通过')

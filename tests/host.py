@@ -37,7 +37,7 @@ def verify(base):
     responses.clear()
     with sync_playwright() as playwright:
         browser=playwright.chromium.launch(executable_path=shutil.which('chromium'),args=['--no-sandbox'])
-        page=browser.new_page(viewport={'width': 1024, 'height': 850}, service_workers='block')
+        page=browser.new_page(has_touch=True,viewport={'width': 1024, 'height': 850}, service_workers='block')
         page.route('**/*', intercept)
         page.on('response',lambda r:print(r.status,urlsplit(r.url).path) if r.status>=500 else None)
         page.on('pageerror',lambda e:print('页面异常',str(e)[:100]))
@@ -62,6 +62,12 @@ def verify(base):
             return page.locator('#uactor-panel [data-id="'+key+'"]')
         action=page.locator('[data-action-id="U-Actor:open"]')
         action.click(timeout=5000)
+        assert ui('version').text_content()=='v0.1.0-b.1'
+        ui('check').tap()
+        page.wait_for_function("!document.querySelector('#uactor-panel [data-id=check]').disabled")
+        assert 'Git' in ui('updateDetail').text_content(),ui('updateDetail').text_content()
+        assert ui('install').is_hidden()
+        print('非 Git 安装检查通过')
         def trial():
             ui('allow').check()
             ui('trial').click()

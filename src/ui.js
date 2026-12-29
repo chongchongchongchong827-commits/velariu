@@ -1,8 +1,10 @@
-import { capabilities } from './host.js';
+import { capabilities, subscribe } from './host.js';
 import { listPresets } from './presets.js';
 import { Fault, redact, sensitive } from './errors.js';
-import { readSettings, saveSettings, readGroup, saveGroup } from './settings.js';
-import { endpoint, service, models } from './provider.js';
+import { lastGroup, readSettings, saveSettings, readGroup, saveGroup } from './settings.js';
+import { updater } from './updater.js';
+import { storeKey } from './key.js';
+import { connection, endpoint, models } from './provider.js';
 import { Session } from './session.js';
 
 const json = (x) => JSON.stringify(x, null, 2);
@@ -14,31 +16,43 @@ export function createPanel(options) {
     dialog.setAttribute('aria-label', '正文代演');
     // 静态模板；宿主、候选、错误内容只写入 textContent 或 value。
     dialog.innerHTML = `
-      <header><strong>正文代演</strong><span data-id="badge">本地模拟 · 0.1-B</span><button data-id="close">关闭</button></header>
+      <header><strong>正文代演</strong><span data-id="version"></span><button data-id="check">检查更新</button><button data-id="close">关闭</button></header>
       <div class="ua-scroll">
+        <div aria-live="polite" data-id="updateStatus"></div>
+        <button data-id="install" hidden>立即更新</button>
+        <button data-id="reload" hidden>立即刷新</button>
+        <button data-id="later" hidden>稍后刷新</button>
+        <button data-id="manage" hidden>打开酒馆扩展管理</button>
+        <details data-id="updateDebug" hidden><summary>更新详情</summary><pre data-id="updateDetail"></pre></details>
         <div class="ua-line">
           <label>模式 <select data-id="mode"><option value="mock">本地模拟</option><option value="live">真实请求 · 可能计费</option></select></label>
           <span>跟随当前聊天补全预设</span>
         </div>
         <p data-id="mock">只用固定样文核对流程，不请求 U 位模型。</p>
-        <section data-id="live" hidden>
-          <label>U 位专用连接 <select data-id="group"><option value="1">第 1 组</option><option value="2">第 2 组</option><option value="3">第 3 组</option></select></label>
-          <label>接口根地址（含版本路径，严禁填密钥）<input type="url" data-id="base" placeholder="https://example.org/v1" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <span data-id="badge"></span>
+        <details data-id="live" open hidden>
+          <summary data-id="summary">API 配置</summary>
+          <label>配置组 <select data-id="group"><option value="1">第 1 组</option><option value="2">第 2 组</option><option value="3">第 3 组</option></select></label>
+          <label>API 地址<input type="url" data-id="base" placeholder="https://example.org/v1" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+          <label for="ua-key">API Key</label>
+          <div class="ua-key"><input id="ua-key" type="password" data-id="key" placeholder="输入或粘贴 API Key" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false"><button data-id="reveal" aria-pressed="false">显示</button></div>
           <p data-id="hostName"></p>
-          <div class="ua-line"><div data-id="keys"></div><button data-id="refresh">检查连接并刷新模型</button></div>
-          <p>密钥交由酒馆管理。同主机和端口共用当前凭据，路径不能隔离。检查只请求模型列表，不带正文，失败可手填。</p>
-          <label>模型标识（可手填）<input type="text" data-id="model" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-          <select data-id="list" aria-label="可用模型" hidden></select>
-          <div class="ua-params">
-            <label>最大输出<input type="number" inputmode="numeric" min="1" data-id="maxTokens"></label>
-            <label>完整窗口<input type="number" inputmode="numeric" min="1" placeholder="必填" data-id="context"></label>
+          <button data-id="refresh">连接并获取模型列表</button>
+          <p data-id="connectionNote" aria-live="polite"></p>
+          <label>模型名称<select data-id="list"><option value="">请先连接 API</option></select></label>
+          <details data-id="manual"><summary>手动输入模型名称</summary>
+            <input aria-label="模型名称" type="text" data-id="model" placeholder="模型 ID" autocomplete="off" autocapitalize="off" spellcheck="false">
+          </details>
+          <label>最大回复长度（Tokens）<input type="number" inputmode="numeric" min="1" data-id="maxTokens"></label>
+          <label>上下文长度（Tokens）<input type="number" inputmode="numeric" min="1" placeholder="按模型说明填写" data-id="context"></label>
+          <details data-id="advanced"><summary>高级设置</summary>
             <label>超时（秒）<input type="number" inputmode="numeric" min="1" max="300" data-id="timeoutSec"></label>
-          </div>
-          <p>请按模型说明填写词元数。窗口未知时不能发送。只支持允许多处系统消息的非流式聊天补全。</p>
-          <label><input type="checkbox" data-id="merge"> 合并相邻无名系统消息，保留位置</label>
-          <button data-id="save">保存本组公开配置</button>
-          <p>换组或关闭会放弃未保存的连接设置。每次打开默认为模拟。</p>
-        </section>
+            <label><input type="checkbox" data-id="merge"> 合并相邻无名系统消息</label>
+            <p>地址包含版本路径，不填密钥。连接或保存时由酒馆保存新 Key，同主机和端口共用。查询模型不发送剧情，失败可手填。只支持允许多处系统消息的非流式聊天补全。</p>
+          </details>
+          <button data-id="save">保存配置</button>
+          <span data-id="saved" aria-live="polite"></span>
+        </details>
         <details><summary>宿主能力与预设</summary><pre data-id="host"></pre></details>
         <div class="ua-line">
           <label data-id="actorLabel">演员 <select data-id="actor"><option>本地模拟一</option><option>本地模拟二</option></select></label>
@@ -79,48 +93,88 @@ export function createPanel(options) {
     let last, checking;
     const live = () => settings.mode === 'live';
     const groupFields = ['base', 'model', 'maxTokens', 'context', 'timeoutSec', 'merge'];
-    function bindKeyButton() {
-        const mount = el('keys');
-        mount.replaceChildren();
-        if (!live()) return;
-        try {
-            const base = endpoint(settings.base);
-            const api = service(get().providerRequests, base, false);
-            el('hostName').textContent =
-                '目标主机 ' + new URL(base).host + (api.hasKey(base) ? ' · 宿主已有凭据' : ' · 需设置密钥');
-            if (typeof api.createKeyButton === 'function') {
-                const button = api.createKeyButton(base, { label: '在酒馆管理密钥' });
-                button.title = '管理此主机的服务凭据';
-                button.setAttribute('role', 'button');
-                button.tabIndex = 0;
-                button.onkeydown = (e) => {
-                    if (['Enter', ' '].includes(e.key)) {
-                        e.preventDefault();
-                        button.click();
-                    }
-                };
-                mount.append(button);
-            }
-        } catch {
-            el('hostName').textContent = '请确认接口根地址与酒馆提供商接口第 1 版均可用。';
-        }
+    let dirty = false,
+        saving = false;
+    const hasWork = () => !!(session.task || checking || get().isGenerating?.());
+    const updates = updater(el, options, {
+        busy: hasWork,
+        change: update,
+        dirty: () =>
+            !!(
+                dirty ||
+                el('key').value ||
+                settings.directive ||
+                session.hasCandidate ||
+                document.querySelector('#send_textarea')?.value ||
+                document.querySelector('#file_form_input')?.files.length ||
+                document.querySelector('#curEditTextarea')
+            ),
+        leave: () => {
+            clear();
+            dialog.close();
+        },
+    });
+    const listeners = ['GENERATION_STARTED', 'GENERATION_ENDED', 'GENERATION_STOPPED'].map((event) =>
+        subscribe(get(), event, () => {
+            if (dialog.open) requestAnimationFrame(updates.sync);
+        }),
+    );
+    // 在移动浏览器的可视区域变化时将当前输入框移回可见区域。
+    const viewport = window.visualViewport;
+    function fit() {
+        if (!dialog.open || !viewport) return;
+        dialog.style.maxHeight = Math.floor(viewport.height * 0.94) + 'px';
+        dialog.style.top = viewport.offsetTop + 'px';
+        dialog.style.bottom = Math.max(0, innerHeight - viewport.height - viewport.offsetTop) + 'px';
+        const input = document.activeElement;
+        if (dialog.contains(input) && input.matches('input,textarea'))
+            input.scrollIntoView({ block: 'nearest' });
     }
-    let keyState;
+    viewport?.addEventListener('resize', fit);
+    function hideKey() {
+        el('key').type = 'password';
+        el('reveal').textContent = '显示';
+        el('reveal').setAttribute('aria-pressed', 'false');
+    }
+    function wipe() {
+        el('key').value = '';
+        hideKey();
+    }
+    function resetList() {
+        el('list').replaceChildren(new Option('请先连接 API', ''));
+        el('list').disabled = true;
+        el('connectionNote').textContent = '';
+    }
+    function keyStatus() {
+        let base,
+            known = false;
+        try {
+            base = endpoint(settings.base);
+            known = get().providerRequests?.hasKey?.(base);
+        } catch {}
+        el('key').placeholder = known ? '已保存，留空不修改' : '输入或粘贴 API Key';
+        el('hostName').textContent = base
+            ? new URL(base).host + (known ? ' · API Key 已保存' : ' · 连接时保存 API Key')
+            : '';
+        const state =
+            dirty || el('key').value
+                ? '未保存'
+                : !known
+                  ? '待设置 API Key'
+                  : settings.model
+                    ? '已保存'
+                    : '待配置';
+        el('summary').textContent =
+            'API 配置 · 第 ' +
+            settings.group +
+            ' 组 · ' +
+            (settings.model && !sensitive(settings.model) ? settings.model : '待选模型') +
+            ' · ' +
+            state;
+    }
     function update(status) {
-        // 密钥管理器属于宿主，只同步是否可用的布尔标志。
-        if (live()) {
-            let current;
-            try {
-                const base = endpoint(settings.base);
-                current = base + ':' + service(get().providerRequests, base, false).hasKey(base);
-            } catch {
-                current = '';
-            }
-            if (keyState !== current) {
-                keyState = current;
-                bindKeyButton();
-            }
-        }
+        updates.sync();
+        if (live()) keyStatus();
         if (status) {
             el('notice').textContent = status.text;
             el('notice').dataset.level = status.level;
@@ -170,14 +224,16 @@ export function createPanel(options) {
                 : {};
             for (const key of ['raw', 'trace', 'memory', 'final']) el(key).textContent = fields[key] || '';
         }
-        const busy = !!task || !!checking;
+        const busy = !!task || !!checking || updates.running;
         el('directive').value = settings.directive || '';
-        el('badge').textContent = live() ? '真实请求 · 可能计费' : '本地模拟 · 0.1-B';
+        el('badge').textContent = live() ? '真实请求 · 可能计费' : '';
         el('mock').hidden = el('actorLabel').hidden = live();
         el('live').hidden = !live();
         el('generate').textContent = live() ? '确认生成 · 可能计费' : '生成模拟候选';
         el('reroll').textContent = live() ? '重演 · 可能计费' : '重演';
-        el('keys').inert = busy;
+        el('key').disabled = el('reveal').disabled = busy;
+        el('close').disabled = el('clear').disabled = saving || updates.running;
+        el('stop').disabled = saving || (!checking && (!task || task.controller.signal.aborted));
         el('partial').hidden = !candidate.truncated;
         el('history').hidden = candidate.history.length < 2;
         el('history').replaceChildren(
@@ -196,7 +252,7 @@ export function createPanel(options) {
         el('count').textContent =
             '· ' + [...candidate.text].length + ' 字符 · 已重演 ' + candidate.takes + ' 次';
         el('draft').readOnly = busy || !preview || !session.hasCandidate;
-        el('stop').disabled = !checking && (!task || task.controller.signal.aborted);
+
         for (const key of [
             'actor',
             'lang',
@@ -212,7 +268,8 @@ export function createPanel(options) {
             ...groupFields,
         ])
             el(key).disabled = busy;
-        el('trial').disabled = busy || !el('allow').checked;
+        el('list').disabled = busy || el('list').options.length <= 1;
+        el('trial').disabled = busy || !el('allow').checked || !!el('key').value;
         const blocked =
             busy || !preview || (live() && (!el('confirm').checked || preview.packet.budget.余量 < 0));
         el('generate').disabled = blocked || session.hasCandidate;
@@ -227,11 +284,13 @@ export function createPanel(options) {
         el('confirm').checked = false;
     }
     function clear() {
+        wipe();
         settings.directive = '';
         reset();
         update({ text: '本次内容已清除。' });
     }
     function close() {
+        if (saving || updates.running) return;
         if (discard()) {
             clear();
             dialog.close();
@@ -244,8 +303,9 @@ export function createPanel(options) {
             if (key === 'merge') el(key).checked = settings.merge;
             else el(key).value = settings[key];
         }
-        el('list').hidden = true;
-        bindKeyButton();
+        resetList();
+        el('manual').open = !!settings.model;
+        el('advanced').open = false;
     }
     function change(e) {
         if (!discard()) {
@@ -253,9 +313,13 @@ export function createPanel(options) {
             return false;
         }
         const key = e.target.dataset.id;
+        el('saved').textContent = '';
+        if (['group', 'mode', 'base'].includes(key)) wipe();
+        if (groupFields.includes(key)) dirty = true;
         reset();
         if (key === 'group') {
             Object.assign(settings, readGroup(get().accountStorage, Number(el(key).value)));
+            dirty = false;
             config();
         } else if (key === 'actor' || key === 'lang') {
             settings.actor = el('actor').selectedIndex;
@@ -274,8 +338,11 @@ export function createPanel(options) {
                       ? Number(field.value)
                       : field.value;
             if (key === 'base' || key === 'mode') {
-                el('list').hidden = true;
-                bindKeyButton();
+                resetList();
+                if (key === 'base') {
+                    settings.model = '';
+                    el('model').value = '';
+                }
             }
         }
         if (['actor', 'group', 'mode'].includes(key)) session.show(new Fault('recast'));
@@ -290,48 +357,94 @@ export function createPanel(options) {
         if (!el('list').value) return;
         el('model').value = el('list').value;
         if (change({ target: el('model') }) === false) return;
-        el('list').selectedIndex = 0;
+        el('manual').open = false;
         session.show(new Fault('recast'));
     };
-    el('save').onclick = () => {
-        try {
-            saveGroup(get().accountStorage, settings);
-            session.show('已保存第 ' + settings.group + ' 组公开配置。');
-        } catch (err) {
-            session.show(err);
-        }
+    el('model').addEventListener('input', () => {
+        el('list').value = settings.model;
+        if (el('list').selectedIndex < 0) el('list').selectedIndex = 0;
+    });
+    el('reveal').onclick = () => {
+        if (el('key').type === 'text') return hideKey();
+        el('key').type = 'text';
+        el('reveal').textContent = '隐藏';
+        el('reveal').setAttribute('aria-pressed', 'true');
     };
-    el('refresh').onclick = async () => {
-        if (checking || session.task || !live()) return;
-        checking = new AbortController();
-        const controller = checking;
-        const timer = setTimeout(
-            () => controller.abort(new Fault('timeout', '查询模型列表超时，可手填。')),
-            15000,
-        );
-        el('list').hidden = true;
-        el('confirm').checked = false;
-        session.show('正在查询模型列表，不发送剧情。');
+    el('key').oninput = () => {
+        if (!discard()) {
+            wipe();
+            return;
+        }
+        reset();
+        resetList();
+        el('saved').textContent = '';
+        session.show('连接或保存时将保存新 API Key。');
+    };
+    el('live').ontoggle = () => {
+        if (!el('live').open) hideKey();
+    };
+    async function configure(save) {
+        if (hasWork() || updates.running || !live()) return;
+        const controller = (checking = new AbortController());
+        const api = get().providerRequests;
+        const note = el(save ? 'saved' : 'connectionNote');
+        let timer;
         try {
-            const ids = await models(get().providerRequests, settings.base, controller.signal);
+            if (save) connection(settings);
+            if (!save) resetList();
+            el('confirm').checked = false;
+            hideKey();
+            saving = !!el('key').value;
+            note.textContent = saving ? '正在保存 API Key…' : '正在连接…';
+            update();
+            await storeKey(
+                api,
+                options.secrets,
+                settings.base,
+                el('key'),
+                controller.signal,
+                window.confirm.bind(window),
+            );
+            controller.signal.throwIfAborted();
+            wipe();
+            saving = false;
+            if (save) {
+                saveGroup(get().accountStorage, settings);
+                dirty = false;
+                note.textContent = '已保存，可收起配置。';
+                session.show('已保存第 ' + settings.group + ' 组配置。');
+                return;
+            }
+            note.textContent = '正在获取模型列表…';
+            update();
+            timer = setTimeout(() => controller.abort(new Fault('timeout', '查询超时，可手填。')), 15000);
+            const ids = await models(api, settings.base, controller.signal);
             controller.signal.throwIfAborted();
             el('list').replaceChildren(
-                new Option('选择模型（可选）', ''),
+                new Option(ids.length ? '请选择模型' : '请手动输入模型名称', ''),
                 ...ids.map((id) => new Option(id, id)),
             );
-            el('list').hidden = !ids.length;
-            session.show('已连接，读取到 ' + ids.length + ' 个可选模型。仍可手填，尚未试生成。');
+            if (ids.includes(settings.model)) el('list').value = settings.model;
+            el('manual').open = !ids.length || (!!settings.model && !ids.includes(settings.model));
+            note.textContent = '已连接，找到 ' + ids.length + ' 个模型。';
+            session.show(note.textContent);
         } catch (err) {
-            session.show(err);
+            const safe = err instanceof Fault ? err : new Fault('config', '无法保存，请检查酒馆设置。');
+            if (!save && !saving && safe.kind !== 'config') {
+                el('manual').open = true;
+            }
+            note.textContent = redact(safe.message || '连接失败，可手填模型。');
+            session.show(safe);
         } finally {
             clearTimeout(timer);
+            saving = false;
             checking = null;
-            if (!session.closed) {
-                bindKeyButton();
-                update();
-            }
+            hideKey();
+            if (!session.closed) update();
         }
-    };
+    }
+    el('refresh').onclick = () => configure(false);
+    el('save').onclick = () => configure(true);
     el('history').onchange = () => {
         session.candidate.select(el('history').selectedIndex);
         update();
@@ -367,6 +480,7 @@ export function createPanel(options) {
     };
     el('adopt').onclick = () => {
         if (session.adopt()) {
+            wipe();
             dialog.close();
             document.querySelector('#send_textarea')?.focus();
         }
@@ -374,11 +488,20 @@ export function createPanel(options) {
     return {
         open() {
             if (dialog.open) return;
-            Object.assign(settings, readSettings(get().accountStorage), readGroup(get().accountStorage, 1), {
-                mode: 'mock',
-                directive: '',
-            });
+            Object.assign(
+                settings,
+                readSettings(get().accountStorage),
+                readGroup(get().accountStorage, lastGroup(get().accountStorage)),
+                {
+                    mode: 'mock',
+                    directive: '',
+                },
+            );
             el('allow').checked = el('confirm').checked = false;
+            dirty = false;
+            wipe();
+            el('saved').textContent = '';
+            el('live').open = true;
             config();
             const c = get(),
                 flags = capabilities(c);
@@ -394,7 +517,7 @@ export function createPanel(options) {
                             c.providerRequests?.apiVersion === 1 &&
                             typeof c.providerRequests.send === 'function' &&
                             typeof c.providerRequests.hasKey === 'function'
-                                ? '可用（需另设主机凭据）'
+                                ? '可用（需设置 API Key）'
                                 : '缺失，仅可模拟',
                         原生输入按钮: flags.action ? '可用' : '使用备用入口',
                         预设: listPresets(c).map(({ name, active, ...info }) => ({
@@ -412,9 +535,14 @@ export function createPanel(options) {
                 session.show(err);
             }
             dialog.showModal();
+            dialog.querySelector('.ua-scroll').scrollTop = 0;
+            fit();
         },
         dispose() {
+            wipe();
             checking?.abort(new Fault('stop'));
+            listeners.forEach((off) => off());
+            viewport?.removeEventListener('resize', fit);
             session.close();
             dialog.remove();
         },

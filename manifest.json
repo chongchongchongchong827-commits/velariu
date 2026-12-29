@@ -1,6 +1,6 @@
 {
   "display_name": "Sweeping the Oscars and kicking the Emmys for Best Actor",
-  "version": "0.1.0-b",
+  "version": "0.1.0-b.1",
   "author": "U-Actor",
   "loading_order": 110,
   "js": "index.js",

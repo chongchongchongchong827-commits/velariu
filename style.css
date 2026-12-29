@@ -122,7 +122,7 @@
 #uactor-panel [data-level='warning'] {
     border-left-color: #d9af58;
 }
-#uactor-panel :is(input[type='text'], input[type='number'], input[type='url']) {
+#uactor-panel :is(input[type='password'], input[type='text'], input[type='number'], input[type='url']) {
     display: block;
     font: inherit;
     color: inherit;
@@ -154,4 +154,36 @@
 #uactor-panel [data-id='list'] {
     width: 100%;
     margin-bottom: 0.6rem;
+}
+#uactor-panel .ua-key {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+#uactor-panel .ua-key input {
+    flex: 1;
+    margin: 0;
+}
+#uactor-panel .ua-key button {
+    flex: none;
+}
+#uactor-panel [data-id='live'] label {
+    margin-top: 0.6rem;
+}
+#uactor-panel [data-id='live'] summary {
+    min-height: 44px;
+}
+#uactor-panel :is(input, select, button, textarea) {
+    font-size: 16px;
+    scroll-margin-block: 1rem;
+}
+#uactor-panel button {
+    min-height: 44px;
+}
+#uactor-panel header {
+    gap: 0.25rem;
+    padding: 0.35rem 0.5rem;
+}
+#uactor-panel header button {
+    padding-inline: 0.45rem;
 }

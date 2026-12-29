@@ -5,7 +5,7 @@ export function endpoint(value) {
     const invalid = () =>
         new Fault(
             'config',
-            '请填写安全的接口根地址（含版本路径）。仅允许 HTTPS 或回环 HTTP，不要填写凭据、查询参数、片段或具体操作路径。',
+            '请填写安全的 API 地址（含版本路径）。仅允许 HTTPS 或回环 HTTP，不要填写凭据、查询参数、片段或具体操作路径。',
         );
     const input = String(value ?? '').trim();
     if (
@@ -52,14 +52,14 @@ function integer(value, min, max, label) {
 }
 export function connection(settings) {
     const base = endpoint(settings.base);
-    if (!validId(settings.model)) throw new Fault('config', '请手填有效的模型标识或从列表选择。');
+    if (!validId(settings.model)) throw new Fault('config', '请手填有效的模型名称或从列表选择。');
     if (typeof settings.merge !== 'boolean') throw new Fault('config', '请选择系统消息处理方式。');
     return Object.freeze({
         group: integer(settings.group, 1, 3, '连接组'),
         base,
         model: settings.model,
-        maxTokens: integer(settings.maxTokens, 1, 1000000, '最大输出'),
-        context: integer(settings.context, 1, 10000000, '模型窗口未知，请按服务商说明填写。上下文窗口'),
+        maxTokens: integer(settings.maxTokens, 1, 1000000, '最大回复长度'),
+        context: integer(settings.context, 1, 10000000, '模型窗口未知，请按服务商说明填写。上下文长度'),
         timeoutSec: integer(settings.timeoutSec, 1, 300, '生成超时秒数'),
         merge: settings.merge,
     });
@@ -67,8 +67,7 @@ export function connection(settings) {
 export function service(api, base, requireKey = true) {
     if (api?.apiVersion !== 1 || typeof api.send !== 'function' || typeof api.hasKey !== 'function')
         throw new Fault('config', '需要酒馆的提供商请求接口第 1 版。请检查酒馆版本。');
-    if (requireKey && !api.hasKey(base))
-        throw new Fault('config', '宿主未检测到此主机的凭据。请通过酒馆管理密钥。');
+    if (requireKey && !api.hasKey(base)) throw new Fault('config', '请填写 API Key 后连接。');
     return api;
 }
 
@@ -133,14 +132,14 @@ async function exchange(api, base, signal, body) {
     } catch (error) {
         signal.throwIfAborted();
         if (error instanceof Fault) throw error;
-        if (/no key is saved/i.test(error?.message)) throw new Fault('config', '此主机没有可用的宿主凭据。');
+        if (/no key is saved/i.test(error?.message)) throw new Fault('config', '请重新设置 API Key。');
         if (describe(error).kind === 'timeout') throw new Fault('timeout', '宿主或服务等待超时。');
         throw new Fault('network', '宿主未取得有效响应。请检查网络、地址和酒馆出站限制。未重试。');
     }
 }
 export async function models(api, value, signal) {
     const result = await exchange(api, endpoint(value), signal);
-    if (!Array.isArray(result?.data)) throw new Fault('protocol', '模型列表格式未知，请手填模型标识。');
+    if (!Array.isArray(result?.data)) throw new Fault('protocol', '模型列表格式未知，请手填模型名称。');
     return [...new Set(result.data.map((x) => x?.id).filter(validId))];
 }
 export async function complete(api, snapshot, signal) {

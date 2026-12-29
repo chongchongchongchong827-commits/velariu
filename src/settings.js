@@ -29,4 +29,14 @@ export function saveGroup(storage, settings) {
     const group = connection(settings);
     if (!storage?.setItem) throw new Error('当前宿主无账号存储。');
     storage.setItem(groupKey(group.group), JSON.stringify(group));
+    storage.setItem('U-Actor:active-group', String(group.group));
+}
+
+export function lastGroup(storage) {
+    try {
+        const n = Number(storage?.getItem('U-Actor:active-group'));
+        return [1, 2, 3].includes(n) ? n : 1;
+    } catch {
+        return 1;
+    }
 }
