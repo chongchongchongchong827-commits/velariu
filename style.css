@@ -1,0 +1,157 @@
+#uactor-panel {
+    box-sizing: border-box;
+    padding: 0;
+    width: min(40rem, 96vw);
+    max-width: 96vw;
+    max-height: 92vh;
+    max-height: 92dvh;
+    margin: auto;
+    overflow: hidden;
+    color: var(--SmartThemeBodyColor, #eee);
+    background: var(--SmartThemeBlurTintColor, #222);
+    backdrop-filter: blur(25px);
+    border: 1px solid #8888;
+    border-radius: 14px;
+    font-size: 16px;
+    line-height: 1.5;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+#uactor-panel[open] {
+    display: flex;
+    flex-direction: column;
+}
+#uactor-panel::backdrop {
+    background: #0009;
+}
+#uactor-panel * {
+    box-sizing: border-box;
+    min-width: 0;
+}
+#uactor-panel [hidden] {
+    display: none !important;
+}
+#uactor-panel header,
+#uactor-panel .ua-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem;
+    justify-content: space-between;
+}
+#uactor-panel header {
+    padding: 0.55rem 0.9rem;
+    border-bottom: 1px solid #8886;
+}
+#uactor-panel .ua-scroll {
+    padding: 0 1rem max(1rem, env(safe-area-inset-bottom));
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+#uactor-panel p,
+#uactor-panel span {
+    font-size: 0.87em;
+    opacity: 0.9;
+}
+#uactor-panel details {
+    border-block-end: 1px solid #8885;
+}
+#uactor-panel summary {
+    padding: 0.55rem 0;
+    cursor: pointer;
+}
+#uactor-panel pre {
+    font: 14px/1.6 monospace;
+    overflow: auto;
+    max-height: 36vh;
+    max-width: 100%;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: inherit;
+}
+#uactor-panel :is(button, select, textarea) {
+    font: inherit;
+    cursor: pointer;
+    border: 1px solid #888a;
+    background: #8882;
+    padding: 0.4rem 0.68rem;
+    color: inherit;
+    border-radius: 8px;
+    min-height: 42px;
+    width: auto;
+    max-width: 100%;
+}
+#uactor-panel option {
+    color: CanvasText;
+    background: Canvas;
+}
+#uactor-panel .ua-line {
+    margin: 0.8rem 0;
+}
+#uactor-panel button.ua-go {
+    background: #26675e;
+    color: white;
+}
+#uactor-panel button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+#uactor-panel textarea {
+    display: block;
+    width: 100%;
+    cursor: text;
+    resize: vertical;
+    margin-top: 0.35rem;
+}
+#uactor-panel label {
+    display: block;
+}
+#uactor-panel input[type='checkbox'] {
+    width: 18px;
+    height: 18px;
+    vertical-align: middle;
+}
+#uactor-panel [role='status'] {
+    padding: 0.55rem 0.7rem;
+    background: #8882;
+    border-left: 3px solid #74b8a4;
+}
+#uactor-panel [data-level='error'] {
+    border-left-color: #eb8275;
+}
+#uactor-panel [data-level='warning'] {
+    border-left-color: #d9af58;
+}
+#uactor-panel :is(input[type='text'], input[type='number'], input[type='url']) {
+    display: block;
+    font: inherit;
+    color: inherit;
+    background: #8882;
+    margin: 0.25rem 0 0.65rem;
+    padding: 0.45rem;
+    border-radius: 8px;
+    border: 1px solid #888a;
+    width: 100%;
+    min-height: 42px;
+}
+#uactor-panel .ua-params {
+    display: grid;
+    gap: 0.6rem;
+    grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+}
+#uactor-panel :is([data-id='live'], [data-id='billing']) {
+    border: 1px solid #d9af5880;
+    border-radius: 10px;
+    padding: 0.75rem;
+    margin-block: 0.6rem;
+}
+#uactor-panel [data-id='save'] {
+    margin-top: 0.65rem;
+}
+#uactor-panel [data-id='partial'] {
+    color: #d9af58;
+}
+#uactor-panel [data-id='list'] {
+    width: 100%;
+    margin-bottom: 0.6rem;
+}
